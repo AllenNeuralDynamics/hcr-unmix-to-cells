@@ -49,11 +49,18 @@ def _raw_input(name: str) -> str | None:
 
 
 def asset_name(source_names: list[str], creation_time: datetime) -> str:
-    """The derived asset name the rules give for these sources (the launcher uses it too)."""
+    """The derived asset name the rules give for these sources (the launcher uses it too).
+
+    A multi-acquisition (ANALYZED) source such as ``openscope_spot-parquet_<ts>`` passes its
+    project prefix on, so a mouse's assets share one prefix; otherwise ASSET_NAME_PREFIX.
+    """
     stamp = datetime_to_name_string(creation_time)
     if len(source_names) == 1 and (raw := _raw_input(source_names[0])):
         return f"{raw}_{PROCESS_NAME}_{stamp}"
-    return f"{ASSET_NAME_PREFIX}_{PROCESS_NAME}_{stamp}"
+    prefix = next((m.group(1) for n in source_names
+                   if (m := re.match(r"^([a-z0-9-]+)_spot-parquet_\d{4}-\d{2}-\d{2}_", n))),
+                  ASSET_NAME_PREFIX)
+    return f"{prefix}_{PROCESS_NAME}_{stamp}"
 
 
 def _read(path: Path) -> dict | None:
