@@ -98,6 +98,18 @@ def test_spot_parquet_asset_is_matched_by_subject(tmp_path):
     assert table.loc[10].to_dict() == {"R1-488-GFP": 1}
 
 
+def test_p3_hairpin_placeholders_resolve_to_the_panel(tmp_path):
+    asset = tmp_path / "openscope_spot-parquet_843000"
+    asset.mkdir()
+    (asset / "subject.json").write_text(json.dumps({"subject_id": "843000"}))
+    (asset / "meta_R3.json").write_text(json.dumps(
+        {"round": 3, "key": "R3", "genes": {"488": "B1", "561": "B3", "638": "B2"}}))
+    spots([(1, "488", 10, 0.0), (2, "638", 10, 0.0)]).to_parquet(asset / "spots_R3.parquet")
+    _, rounds = discover_rounds(tmp_path, "843000")
+    table = build_cell_by_gene(rounds, "843000", "all_spots")
+    assert table.loc[10].to_dict() == {"R3-488-Gad2": 1, "R3-638-Sst": 1}
+
+
 def test_missing_inputs_raise(tmp_path):
     with pytest.raises(FileNotFoundError):
         discover_rounds(tmp_path, "839909")

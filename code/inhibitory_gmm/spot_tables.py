@@ -29,8 +29,17 @@ SPOT_SUBSETS = ("filtered", "all_spots")
 # Copied from hcr-pairwise-spot-unmixing so spot-level sources match its mixed tables.
 SPOT_FILTER_GENES = {"Slc17a7": 200, "Slac17a7": 200}
 GENE_DELETIONS = {"767022": {"R3": "Tac1"}, "755252": {"R3": "Tac1"}}
+# P3 3-channel panel. Some P3 rounds record hairpin placeholders (B1, B2, ...) in their manifest
+# gene_dict; the hairpin -> channel pattern matches this panel exactly (R1 B1/B2, R2 B2/B5/B1,
+# R3 B1/B3/B2), as in hcr-data-packaging GENE_PANELS.json for 837568-02.
+P3_PANEL = {
+    "R1": {"488": "GFP", "561": "Slc17a7"},
+    "R2": {"488": "Calb2", "561": "Npy", "638": "Pvalb"},
+    "R3": {"488": "Gad2", "561": "Vip", "638": "Sst"},
+}
 GENE_DICT_OVERRIDES = {
     "767022": {"R4": {"488": "Tac1", "514": "Crh", "561": "Calb1", "594": "Calb2", "638": "Npy"}},
+    **{m: P3_PANEL for m in ("843000", "842971", "853137")},
 }
 MOUSE_ID_ALIASES = {"767018": ["767108"]}
 
