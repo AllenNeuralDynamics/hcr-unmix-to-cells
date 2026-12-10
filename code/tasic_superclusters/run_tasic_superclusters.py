@@ -4400,7 +4400,7 @@ def _compute_residual_analysis(
 
         # Color bars by cluster assignment
         unique_labels = sorted(set(sorted_assignments))
-        cmap_disc = plt.cm.get_cmap("tab20", len(unique_labels))
+        cmap_disc = plt.get_cmap("tab20", len(unique_labels))
         label_to_color = {lbl: cmap_disc(i) for i, lbl in enumerate(unique_labels)}
         bar_cell_colors = [label_to_color[a] for a in sorted_assignments]
 
