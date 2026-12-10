@@ -207,3 +207,18 @@ def test_relative_slc17a7_cut_keeps_large_pvalb_cells():
     rel = relative_slc17a7_cut(np.r_[exc, inh, pvalb])
     assert 380 < rel["excitatory_median"] < 420 and rel["cut"] == 0.5 * rel["excitatory_median"]
     assert (pvalb <= rel["cut"]).mean() > 0.99 and (exc <= rel["cut"]).mean() < 0.01
+
+
+def test_spot_unmixing_r1_uses_all_detections_from_the_long_table(tmp_path):
+    """With the asset's long R1 table, GFP and Slc17a7 are every detection (not the floored main count, no recount)."""
+    wide = pd.DataFrame({"R1-488-GFP": [9, 0], "R1-561-Slc17a7": [3, 120], "R5-594-Sst": [4, 1]}, index=[10, 11])
+    asset = write_spot_unmixing(tmp_path, "790322", wide)
+    write_metrics(asset, "0.2.5")
+    pd.DataFrame({"cell_id": [10, 10, 11, 11], "chan": ["488", "561", "488", "561"],
+                  "n_detected": [30, 8, 2, 300]}).to_parquet(asset / "cell_by_gene" / "cell_by_gene_R1.parquet")
+    _, rounds = discover_rounds(tmp_path, "790322", source="spot_unmixing")
+    table = build_cell_by_gene(rounds, "790322", "all_spots")
+    assert table.to_dict(orient="index") == {
+        10: {"R1-488-GFP": 30, "R1-561-Slc17a7": 8, "R5-594-Sst": 4},
+        11: {"R1-488-GFP": 2, "R1-561-Slc17a7": 300, "R5-594-Sst": 1},
+    }

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-SLC17A7_RULES = ("fixed", "relative")
+SLC17A7_RULES = ("fixed", "relative", "ratio")
 
 
 def mode_foot(x, lo: float = 1.0, step: float = 0.05, k: float = 3.0) -> float:

@@ -334,10 +334,15 @@ def build_spot_unmixing_cell_by_gene(rounds: list[RoundInput], mouse_id: str) ->
         renamed[column] = f"{key}-{chan}-{gene}"
     table = table.drop(columns=dropped).rename(columns=renamed)
 
+    # R1 (GFP / Slc17a7) is the inhibitory gate: when the asset has its long R1 table, use every detection. From
+    # hcr-spot-unmixing 0.2.6 the R1 main counts are brightness-floored, which drops ~25 % of the GFP spots of Pvalb /
+    # Sst cells; the GFP:Slc17a7 ratio gate is defined on detections.
+    long_r1 = asset / "cell_by_gene" / "cell_by_gene_R1.parquet"
+    r1_detected = "R1" in by_key and long_r1.exists()
     for column in list(table.columns):
         round_num, chan, gene = _LABEL.match(column).groups()
         floor = SPOT_FILTER_GENES.get(gene)
-        if floor is None:
+        if floor is None or (r1_detected and round_num == "1"):
             continue
         if floored:
             print(f"  {column}: the asset's brightness-floored main count "
@@ -353,6 +358,15 @@ def build_spot_unmixing_cell_by_gene(rounds: list[RoundInput], mouse_id: str) ->
         table[column] = counts.reindex(table.index, fill_value=0).to_numpy()
         print(f"  {column}: spots with intensity >= {floor}: {int(table[column].sum()):,} "
               f"of {before:,}")
+    if r1_detected:
+        lt = pd.read_parquet(long_r1, columns=["cell_id", "chan", "n_detected"])
+        lt = lt[lt.cell_id > 0]
+        lt["chan"] = lt["chan"].astype(str)
+        for column in [c for c in table.columns if c.startswith("R1-")]:
+            chan = _LABEL.match(column).group(2)
+            n = lt[lt.chan == chan].groupby("cell_id")["n_detected"].sum()
+            table[column] = n.reindex(table.index, fill_value=0).to_numpy()
+            print(f"  {column}: all detections ({int(table[column].sum()):,} spots)")
     table = sort_columns_by_round_channel(table.sort_index().astype(int))
     table.index.name = "cell_id"
     return table.rename(columns=lambda c: c.replace("Slac17a7", "Slc17a7"))
