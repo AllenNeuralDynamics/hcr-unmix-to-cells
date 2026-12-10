@@ -67,7 +67,7 @@ def _load_per_mouse(stage5_dir: Path, filename: str) -> dict[str, pd.DataFrame]:
 
 
 def _mouse_colors(mice: list[str]) -> dict[str, tuple]:
-    cmap = plt.cm.get_cmap("tab10", len(mice))
+    cmap = plt.get_cmap("tab10", len(mice))
     return {m: cmap(i) for i, m in enumerate(mice)}
 
 
