@@ -2,6 +2,19 @@
 
 All notable changes to this capsule are documented in this file.
 
+## 2026-12-10
+
+- Added the **hcr-spot-unmixing** input. GMM source `spot_unmixing` (first in `auto`) reads the
+  asset's wide unmixed `cell_by_gene/cell_by_gene.parquet` and recounts R1 Slc17a7 from
+  `spots/unmixed_spots_R1.parquet` with the ≥ 200 intensity floor. Outputs are named
+  `unmixed_*_spot-unmixing`; `inputs.json` records the `table_type`, which `cell_typing_table.py`
+  uses to find the labels.
+- `--spots spot_unmixing`: the GMM runs first and MapMyCells / Tasic read its all-cells /
+  inhibitory tables. The GMM now always runs before MapMyCells and Tasic.
+- Added the `spot_unmixing` preset (all three strategies); the app panel lists it and the new
+  `--gmm-source` choice.
+- The derived asset name passes a `<project>_spot-unmixing_<ts>` source's prefix on.
+
 ## 2026-09-25
 
 - Added the **inhibitory GMM** strategy (`--run-inhibitory-gmm`, [code/inhibitory_gmm/](code/inhibitory_gmm/)),

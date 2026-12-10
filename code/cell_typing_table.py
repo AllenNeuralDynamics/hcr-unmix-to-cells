@@ -18,7 +18,9 @@ MapMyCells (``basic_results.csv``)
     cell_id kept as the join key; the label/consistency columns are dropped and
     every remaining column is prefixed ``mapmycells_``.
 
-Inhibitory GMM (``inhibitory_gmm/inhibitory_cells_mixed_<spots>/mixed_cluster_labels_<spots>.csv``)
+Inhibitory GMM (``inhibitory_gmm/inhibitory_cells_mixed_<spots>/mixed_cluster_labels_<spots>.csv``;
+for an hcr-spot-unmixing source ``inhibitory_cells_unmixed_spot-unmixing/
+unmixed_cluster_labels_spot-unmixing.csv``, named by ``table_type`` in ``inputs.json``)
     cell_id, cluster→kmean_cluster_<k>, plus gmm_inhibitory_positive=True. Only GMM-selected
     inhibitory cells are listed, so other cells get empty GMM columns.
 
@@ -148,6 +150,17 @@ def load_mapmycells_table(results_root: Path, spots: str) -> pd.DataFrame | None
     return df
 
 
+def gmm_labels_path(results_root: Path, spots: str) -> Path:
+    """The GMM cluster-labels CSV: named by ``table_type`` in inputs.json, else mixed_<spots>."""
+    inputs = results_root / GMM_INPUTS_SUBPATH
+    table_type = (json.loads(inputs.read_text()).get("table_type") if inputs.exists() else None)
+    if not table_type:
+        return results_root / GMM_RESULT_SUBPATH_TEMPLATE.format(spots=spots)
+    spot_type, _, tag = table_type.partition("_")
+    return (results_root / "inhibitory_gmm" / f"inhibitory_cells_{table_type}"
+            / f"{spot_type}_cluster_labels_{tag}.csv")
+
+
 def load_gmm_table(results_root: Path, spots: str) -> pd.DataFrame | None:
     """Load the inhibitory-GMM labels (all cells when classes ran), or ``None`` if absent."""
     classes = results_root / GMM_CLASSES_SUBPATH
@@ -157,7 +170,7 @@ def load_gmm_table(results_root: Path, spots: str) -> pd.DataFrame | None:
         df[GMM_POSITIVE] = df["class"].eq("Inhibitory")
         df[MERGE_KEY] = df[MERGE_KEY].astype(str)
         return df
-    path = results_root / GMM_RESULT_SUBPATH_TEMPLATE.format(spots=spots)
+    path = gmm_labels_path(results_root, spots)
     if not path.exists():
         print(f"[cell_typing_table] Inhibitory GMM table not found: {path}")
         return None

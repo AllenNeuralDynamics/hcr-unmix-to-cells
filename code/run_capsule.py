@@ -6,14 +6,16 @@ capsule, selected by boolean flags:
                                 Outputs → results/mapmycells/
     --run-tasic-superclusters   Tasic supercluster matching pipeline.
                                 Outputs → results/tasic_superclusters/
-    --run-inhibitory-gmm        Mixed spot table → per-gene GMM inhibitory gating →
+    --run-inhibitory-gmm        Spot table → per-gene GMM inhibitory gating →
                                 Slc17a7 QC → k-means clusters (the pairwise capsule's
-                                inhibitory analysis). Reads processed round assets, a
-                                spot-parquet asset, or a pairwise-unmixing asset.
+                                inhibitory analysis). Reads an hcr-spot-unmixing asset
+                                (unmixed counts), processed round assets, a spot-parquet
+                                asset, or a pairwise-unmixing asset (mixed counts).
                                 Outputs → results/inhibitory_gmm/
 
 Default (no flag): run MapMyCells only (preserves the original behavior).
-Pass several flags to run several strategies in one invocation.
+Pass several flags to run several strategies in one invocation. With
+``--spots spot_unmixing`` the GMM runs first and MapMyCells / Tasic read its tables.
 
 Configurations
 --------------
@@ -39,6 +41,7 @@ python run_capsule.py --mouse-id 767018 --run-tasic-superclusters
 python run_capsule.py --mouse-id 767018 --run-mapmycells --run-tasic-superclusters
 python run_capsule.py --mouse-id 767018 --spots all_spots
 python run_capsule.py --mouse-id 839909 --config p3_mixed_inhibitory_gmm
+python run_capsule.py --mouse-id 790322 --config spot_unmixing
 """
 
 import argparse
@@ -62,9 +65,9 @@ RESULTS_ROOT       = Path("/root/capsule/results")
 SCRATCH_ROOT       = Path("/root/capsule/scratch")
 PARAMS_PATH        = "/root/capsule/code/params.json"
 CONFIG_DIR         = CODE_DIR / "configs"
-SPOT_CHOICES = ("filtered", "all_spots", "nnls")
+SPOT_CHOICES = ("filtered", "all_spots", "nnls", "spot_unmixing")
 GMM_SPOT_CHOICES = ("filtered", "all_spots")
-GMM_SOURCE_CHOICES = ("auto", "pairwise", "spot_parquet", "processed")
+GMM_SOURCE_CHOICES = ("auto", "spot_unmixing", "pairwise", "spot_parquet", "processed")
 NORMALIZATION_CHOICES = ("log_zscore", "clr_shift", "pflogpf")
 
 # Every option a --config preset may set, with its built-in default.
@@ -143,6 +146,40 @@ def resolve_settings(cli: dict, config_name: str | None) -> dict:
         if settings[key] not in choices:
             raise ValueError(f"{key}={settings[key]!r} is not one of {choices}")
     return settings
+
+
+def select_strategies(settings: dict) -> tuple[bool, bool, bool]:
+    """``(run_mmc, run_tasic, run_gmm)``; MapMyCells alone when none is set.
+
+    With ``spots=spot_unmixing`` MapMyCells and Tasic read the GMM's all-cells / inhibitory
+    tables, so the GMM is switched on with ``gmm_source=spot_unmixing`` (*settings* is
+    updated to match, so the recorded parameters are the ones used).
+    """
+    run_mmc = settings["run_mapmycells"]
+    run_tasic = settings["run_tasic_superclusters"]
+    if not (run_mmc or run_tasic or settings["run_inhibitory_gmm"]):
+        run_mmc = True
+        print("No strategy flag given; defaulting to --run-mapmycells.")
+    if settings["spots"] == "spot_unmixing" and (run_mmc or run_tasic):
+        if not settings["run_inhibitory_gmm"] or settings["gmm_source"] != "spot_unmixing":
+            print("spots=spot_unmixing: running the inhibitory GMM first on the "
+                  "spot-unmixing source (its tables feed MapMyCells / Tasic).")
+        settings["run_inhibitory_gmm"] = True
+        settings["gmm_source"] = "spot_unmixing"
+    return run_mmc, run_tasic, settings["run_inhibitory_gmm"]
+
+
+# The GMM's spot_unmixing tables, which MapMyCells / Tasic read for spots=spot_unmixing.
+GMM_SPOT_UNMIXING_TYPE = "unmixed_spot-unmixing"
+GMM_SPOT_UNMIXING_CSVS = {
+    "inhibitory": f"inhibitory_cells_{GMM_SPOT_UNMIXING_TYPE}/unmixed_inhibitory_cells_spot-unmixing.csv",
+    "all_cells": f"all_cells_{GMM_SPOT_UNMIXING_TYPE}/unmixed_all_cells_spot-unmixing.csv",
+}
+
+
+def gmm_spot_unmixing_csv(output_root: Path, which: str) -> Path:
+    """The GMM's ``which`` ("inhibitory" or "all_cells") table for spots=spot_unmixing."""
+    return Path(output_root) / "inhibitory_gmm" / GMM_SPOT_UNMIXING_CSVS[which]
 
 INHIBITORY_CSV_CANDIDATES_BY_SPOTS = {
     "filtered": [
@@ -260,6 +297,29 @@ def find_first_existing_csv(asset_folder: Path, candidate_subpaths: list[str]) -
     return None
 
 
+def mapmycells_input_csvs(mouse_id: str, spots: str, output_root: Path,
+                          data_root: Path = DATA_ROOT) -> tuple[str, Path | None, Path | None]:
+    """``(source name, inhibitory CSV, all-cells CSV)`` that MapMyCells maps for *spots*.
+
+    spot_unmixing reads the GMM's tables from this run's results; the other modes read
+    the mounted pairwise- / nnls-unmixing asset. A missing CSV is returned as ``None``.
+    """
+    if spots == "spot_unmixing":
+        csvs = [gmm_spot_unmixing_csv(output_root, w) for w in ("inhibitory", "all_cells")]
+        inhibitory_csv, all_cells_csv = (p if p.exists() else None for p in csvs)
+        return "inhibitory_gmm (spot_unmixing)", inhibitory_csv, all_cells_csv
+
+    asset_folder = find_unmixing_asset(mouse_id, spots, data_root)
+    print(f"Found asset : {asset_folder}")
+    # Some assets nest data under a pairwise_unmixing/ subfolder
+    pairwise_subfolder = asset_folder / "pairwise_unmixing"
+    csv_root = pairwise_subfolder if pairwise_subfolder.is_dir() else asset_folder
+    print(f"CSV root    : {csv_root}")
+    inhibitory_csv = find_first_existing_csv(csv_root, INHIBITORY_CSV_CANDIDATES_BY_SPOTS[spots])
+    all_cells_csv = find_first_existing_csv(csv_root, ALL_CELLS_CSV_CANDIDATES_BY_SPOTS[spots])
+    return asset_folder.name, inhibitory_csv, all_cells_csv
+
+
 def run_mapmycells(mouse_id: str, spots: str, output_root: Path, remaining: list[str]) -> None:
     """Run the MapMyCells (taxonomy mapping) strategy for one mouse.
 
@@ -267,24 +327,10 @@ def run_mapmycells(mouse_id: str, spots: str, output_root: Path, remaining: list
     """
     from run_taxonomy_mapper import main as _mapper_main  # lazy: heavy deps
 
-    asset_folder = find_unmixing_asset(mouse_id, spots)
-    output_name = asset_folder.name  # e.g. HCR_767018_pairwise-unmixing_2026-03-06_12-00-00
-    mmc_root = output_root / "mapmycells"
-
-    print(f"Found asset : {asset_folder}")
     print(f"Spot mode   : {spots}")
-
-    # Some assets nest data under a pairwise_unmixing/ subfolder
-    pairwise_subfolder = asset_folder / "pairwise_unmixing"
-    csv_root = pairwise_subfolder if pairwise_subfolder.is_dir() else asset_folder
-    print(f"CSV root    : {csv_root}")
-
-    inhibitory_csv = find_first_existing_csv(
-        csv_root, INHIBITORY_CSV_CANDIDATES_BY_SPOTS[spots],
-    )
-    all_cells_csv = find_first_existing_csv(
-        csv_root, ALL_CELLS_CSV_CANDIDATES_BY_SPOTS[spots],
-    )
+    # e.g. HCR_767018_pairwise-unmixing_2026-03-06_12-00-00
+    output_name, inhibitory_csv, all_cells_csv = mapmycells_input_csvs(mouse_id, spots, output_root)
+    mmc_root = output_root / "mapmycells"
 
     runs = [
         {
@@ -343,6 +389,7 @@ def run_tasic_superclusters(
     normalization: str = "log_zscore",
     hcr_apply_pf: bool = True,
     spots: str = "filtered",
+    inhibitory_csv: Path | None = None,
 ) -> None:
     """Run the Tasic supercluster matching strategy for one mouse.
 
@@ -357,9 +404,10 @@ def run_tasic_superclusters(
         ("log_zscore" default, "clr_shift", or "pflogpf"). hcr_apply_pf toggles
         the HCR depth-normalizing PF step for pflogpf.
     spots : which HCR inhibitory cell-by-gene table to load — "filtered"
-        (default), "all_spots" (unfiltered), or "nnls" (per-spot NNLS
-        optical-ghost table). Same axis as the MapMyCells --spots flag; Tasic
-        is always inhibitory-only.
+        (default), "all_spots" (unfiltered), "nnls" (per-spot NNLS
+        optical-ghost table) or "spot_unmixing" (the inhibitory GMM's table from an
+        hcr-spot-unmixing asset, at *inhibitory_csv*). Same axis as the MapMyCells
+        --spots flag; Tasic is always inhibitory-only.
 
     NOTE(data-asset): requires the Tasic 2018 Smart-seq reference to be mounted
     and pointed at via the TASIC_SMARTSEQ_DIR env var (see SS_PATH in
@@ -388,6 +436,7 @@ def run_tasic_superclusters(
         hcr_apply_pf=hcr_apply_pf,
         all_spots=(spots == "all_spots"),
         spots=spots,
+        inhibitory_csv=inhibitory_csv,
     )
 
 
@@ -454,9 +503,11 @@ if __name__ == "__main__":
         choices=SPOT_CHOICES,
         default=None,
         help="Which HCR spot subset to use (MapMyCells and Tasic): "
-             "'filtered' (default) or 'all_spots' (unfiltered). MapMyCells maps "
-             "both the inhibitory and all-cells tables for this subset; Tasic "
-             "uses the inhibitory table for this subset.",
+             "'filtered' (default) or 'all_spots' (unfiltered) from the pairwise-unmixing "
+             "asset, 'nnls' from the nnls-unmixing asset, or 'spot_unmixing' (the inhibitory "
+             "GMM's all-cells / inhibitory tables built from an hcr-spot-unmixing asset; the "
+             "GMM is run first). MapMyCells maps both the inhibitory and all-cells tables for "
+             "this subset; Tasic uses the inhibitory table for this subset.",
     )
     parser.add_argument(
         "--run-mapmycells",
@@ -499,7 +550,8 @@ if __name__ == "__main__":
         choices=GMM_SOURCE_CHOICES,
         default=None,
         help="(Inhibitory GMM) where the per-round spot tables come from: 'auto' "
-             "(default: pairwise, then spot_parquet, then processed), or one of them.",
+             "(default: spot_unmixing, then pairwise, then spot_parquet, then processed), "
+             "or one of them.",
     )
     parser.add_argument(
         "--normalization",
@@ -530,16 +582,11 @@ if __name__ == "__main__":
     args, remaining = parser.parse_known_args()
     started = datetime.now(timezone.utc)
     settings = resolve_settings(vars(args), args.config)
-    print(f"Config: {args.config or '(none)'}")
-    print(f"Settings: {json.dumps(settings)}")
 
     # --- select strategies (default: MapMyCells only) ------------------------
-    run_mmc = settings["run_mapmycells"]
-    run_tasic = settings["run_tasic_superclusters"]
-    run_gmm = settings["run_inhibitory_gmm"]
-    if not (run_mmc or run_tasic or run_gmm):
-        run_mmc = True
-        print("No strategy flag given; defaulting to --run-mapmycells.")
+    run_mmc, run_tasic, run_gmm = select_strategies(settings)
+    print(f"Config: {args.config or '(none)'}")
+    print(f"Settings: {json.dumps(settings)}")
 
     # --- resolve mouse_id (pipeline mode takes priority) ---------------------
     if PIPELINE_DATA_ROOT.exists():
@@ -556,17 +603,7 @@ if __name__ == "__main__":
 
     output_root = Path(args.output_dir)
 
-    if run_mmc:
-        run_mapmycells(mouse_id, settings["spots"], output_root, remaining)
-
-    if run_tasic:
-        run_tasic_superclusters(
-            mouse_id, output_root, SCRATCH_ROOT,
-            normalization=settings["normalization"],
-            hcr_apply_pf=settings["hcr_apply_pf"],
-            spots=settings["spots"],
-        )
-
+    # The GMM runs first: with spots=spot_unmixing its tables are MapMyCells / Tasic inputs.
     if run_gmm:
         from inhibitory_gmm.run_inhibitory_gmm import main as _gmm_main  # lazy: heavy deps
 
@@ -587,6 +624,19 @@ if __name__ == "__main__":
             classes=bool(settings["gmm_classes"]),
         )
 
+    if run_mmc:
+        run_mapmycells(mouse_id, settings["spots"], output_root, remaining)
+
+    if run_tasic:
+        run_tasic_superclusters(
+            mouse_id, output_root, SCRATCH_ROOT,
+            normalization=settings["normalization"],
+            hcr_apply_pf=settings["hcr_apply_pf"],
+            spots=settings["spots"],
+            inhibitory_csv=(gmm_spot_unmixing_csv(output_root, "inhibitory")
+                            if settings["spots"] == "spot_unmixing" else None),
+        )
+
     # --- consolidated cell typing table --------------------------------------
     # Merge whichever method(s) ran into one root-level table of every HCR cell
     # with its assignment(s): results/cell_typing_table.csv.
@@ -598,5 +648,6 @@ if __name__ == "__main__":
     )
 
     # --- standard AIND metadata for the derived asset --------------------------
+    # spot_unmixing mode reads only the GMM's source asset, already listed by the GMM.
     write_metadata(output_root, mouse_id, settings, started, args.creation_time,
-                   run_mmc or run_tasic, run_gmm)
+                   (run_mmc or run_tasic) and settings["spots"] != "spot_unmixing", run_gmm)

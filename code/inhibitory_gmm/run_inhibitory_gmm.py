@@ -1,4 +1,4 @@
-"""Entry point for the mixed-spot inhibitory GMM cell-typing method."""
+"""Entry point for the inhibitory GMM cell-typing method (mixed spots or spot-unmixing counts)."""
 
 from __future__ import annotations
 
@@ -12,14 +12,16 @@ def main(mouse_id: str, data_root: Path, output_dir: Path, spots: str = "all_spo
          source: str = "auto", genes: list[str] | None = None, slc17a7_max: int = 150,
          k: int = 20, clip_max: int = 200, subtypes: dict | None = None,
          classes: bool = False) -> Path:
-    """Build the mixed all-rounds cell x gene table, then run the GMM analysis on it.
+    """Build the all-rounds cell x gene table, then run the GMM analysis on it.
 
     Outputs go under ``output_dir`` (``results/inhibitory_gmm``):
-    ``all_cells_mixed_<spots>/mixed_all_cells_<spots>.csv``, the
-    ``inhibitory_cells_mixed_<spots>/`` folder, ``subtypes/`` when *subtypes* is given
+    ``all_cells_<table_type>/<spot_type>_all_cells_<tag>.csv``, the
+    ``inhibitory_cells_<table_type>/`` folder, ``subtypes/`` when *subtypes* is given
     (keyword arguments for :func:`subtypes.run_subtypes`), and ``inputs.json`` (resolved
-    inputs and parameters). With *classes* every cell gets a class (:func:`classes.run_classes`,
-    Slc17a7 threshold in ``classes/``) and ``cell_classes.csv`` holds all per-cell labels.
+    inputs and parameters). ``table_type`` is ``mixed_<spots>`` for the mixed-spot sources and
+    ``unmixed_spot-unmixing`` for an hcr-spot-unmixing asset. With *classes* every cell gets a
+    class (:func:`classes.run_classes`, Slc17a7 threshold in ``classes/``) and
+    ``cell_classes.csv`` holds all per-cell labels.
     Returns the inhibitory-cells folder.
     """
     from .analysis import run_inhibitory_cell_analysis  # lazy: plotting / GMM deps
@@ -29,16 +31,21 @@ def main(mouse_id: str, data_root: Path, output_dir: Path, spots: str = "all_spo
     print(f"\n{'=' * 60}")
     print(f"Inhibitory GMM : mouse {mouse_id}")
     print(f"Source         : {kind} ({len(rounds)} rounds: {[r.key for r in rounds]})")
-    print(f"Spots          : mixed, {spots}")
+    print(f"Spots          : {'unmixed (per-spot NNLS)' if kind == 'spot_unmixing' else f'mixed, {spots}'}")
     print(f"Output dir     : {output_dir}")
     print(f"{'=' * 60}\n")
 
     cxg = build_cell_by_gene(rounds, mouse_id, spots)
-    table_type = f"mixed_{spots}"
+    if kind == "spot_unmixing":
+        # Per-spot NNLS counts are unmixed; gmm_spots (a mixed-spot subset) does not apply.
+        spot_type, tag = "unmixed", "spot-unmixing"
+    else:
+        spot_type, tag = "mixed", spots
+    table_type = f"{spot_type}_{tag}"
     all_cells_dir = output_dir / f"all_cells_{table_type}"
     all_cells_dir.mkdir(parents=True, exist_ok=True)
-    cxg.to_csv(all_cells_dir / f"mixed_all_cells_{spots}.csv")
-    print(f"  All-rounds mixed table: {cxg.shape[0]:,} cells x {cxg.shape[1]} columns")
+    cxg.to_csv(all_cells_dir / f"{spot_type}_all_cells_{tag}.csv")
+    print(f"  All-rounds {spot_type} table: {cxg.shape[0]:,} cells x {cxg.shape[1]} columns")
 
     inhibitory, labels, thresholds = run_inhibitory_cell_analysis(
         cxg, output_dir, mouse_id, table_type=table_type, genes=genes,
@@ -73,6 +80,7 @@ def main(mouse_id: str, data_root: Path, output_dir: Path, spots: str = "all_spo
         "mouse_id": mouse_id,
         "source": kind,
         "spots": spots,
+        "table_type": table_type,
         "rounds": [{"round": r.key, "kind": r.kind, "source_asset": r.source_asset,
                     "path": str(r.path), "genes": r.genes} for r in rounds],
         "parameters": {"genes": genes, "slc17a7_max": slc17a7_max, "k": k,
