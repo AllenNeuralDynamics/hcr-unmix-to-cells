@@ -2,6 +2,18 @@
 
 All notable changes to this capsule are documented in this file.
 
+## 2026-12-10 (Slc17a7 QC)
+
+- GMM source `spot_unmixing`: for assets from hcr-spot-unmixing 0.2.6 on (its `metrics.json`
+  `code_version`, with the R1 floor applied), the asset's brightness-floored R1 main counts are used;
+  the intensity ≥ 200 recount from `spots/unmixed_spots_R1.parquet` is kept for older assets.
+- New preset keys `gmm_slc17a7_rule` (`fixed` | `relative`) and `gmm_slc17a7_fraction`. `relative`
+  removes gated cells with Slc17a7 above `fraction` × the median of excitatory cells (above the
+  excitatory mode's foot); the `spot_unmixing` preset uses it with 0.5. The fixed 150 cut removed
+  31k of 41.5k gated cells in 790322 (large Pvalb / Sst cells collect neighbouring Slc17a7 spots).
+  Other presets keep `fixed` / 150. `inputs.json` records the cut (`slc17a7_qc`) and the R1 count
+  source (`r1_counts`).
+
 ## 2026-12-10
 
 - Added the **hcr-spot-unmixing** input. GMM source `spot_unmixing` (first in `auto`) reads the

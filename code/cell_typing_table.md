@@ -6,11 +6,14 @@ One row per segmented HCR cell of one mouse. Written to the results root by the
 used in a run are in `inhibitory_gmm/inputs.json`.
 
 **Preset `spot_unmixing`** follows the same procedure with these differences: step 1 uses the
-per-spot NNLS **unmixed** counts of an hcr-spot-unmixing asset (Slc17a7 recounted from its
-per-spot table with the same ≥ 200 floor), so file names read `unmixed_*_spot-unmixing`
+per-spot NNLS **unmixed** counts of an hcr-spot-unmixing asset (R1 is the asset's
+brightness-floored main count from hcr-spot-unmixing 0.2.6; older assets have Slc17a7 recounted
+from the per-spot table with the same ≥ 200 floor), so file names read `unmixed_*_spot-unmixing`
 instead of `mixed_*_all_spots` (e.g.
 `inhibitory_gmm/all_cells_unmixed_spot-unmixing/unmixed_all_cells_spot-unmixing.csv`); GFP is
-also a gate gene (step 2); subtype k is chosen per subclass by silhouette (step 7); and the
+also a gate gene (step 2); the Slc17a7 cut of step 3 is ½ the median Slc17a7 of excitatory cells
+(cells above the foot of the excitatory mode of log10(Slc17a7 + 1)) instead of 150; subtype k is
+chosen per subclass by silhouette (step 7); and the
 MapMyCells (`mapmycells_*`) and Tasic (`leiden_*`) columns are added.
 
 ## Procedure

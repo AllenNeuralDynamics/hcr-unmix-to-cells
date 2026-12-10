@@ -174,3 +174,36 @@ def test_spot_unmixing_needs_the_spot_table_for_the_slc17a7_floor(tmp_path):
     _, rounds = discover_rounds(tmp_path, "790322", source="spot_unmixing")
     with pytest.raises(FileNotFoundError, match="unmixed_spots_R1"):
         build_cell_by_gene(rounds, "790322", "all_spots")
+
+def write_metrics(asset, version, floor_applied=True):
+    (asset / "metrics.json").write_text(json.dumps(
+        {"code_version": version, "rounds": {"R1": {"floor_applied": floor_applied}}}))
+
+
+def test_spot_unmixing_from_026_uses_the_floored_r1_counts(tmp_path):
+    """hcr-spot-unmixing >= 0.2.6 floors R1 itself: its main counts are used, no spot table needed;
+    older assets (or a run with the floor off) still need the intensity recount."""
+    wide = pd.DataFrame({"R1-488-GFP": [9, 0], "R1-561-Slc17a7": [3, 120]}, index=[10, 11])
+    asset = write_spot_unmixing(tmp_path, "790322", wide)
+    write_metrics(asset, "0.2.6")
+    _, rounds = discover_rounds(tmp_path, "790322", source="spot_unmixing")
+    table = build_cell_by_gene(rounds, "790322", "all_spots")
+    assert table["R1-561-Slc17a7"].to_dict() == {10: 3, 11: 120}
+    for version, applied in (("0.2.5", True), ("0.2.6", False)):
+        write_metrics(asset, version, applied)
+        with pytest.raises(FileNotFoundError, match="unmixed_spots_R1"):
+            build_cell_by_gene(rounds, "790322", "all_spots")
+
+
+def test_relative_slc17a7_cut_keeps_large_pvalb_cells():
+    """Half the excitatory median: Pvalb-like cells with ~100 neighbour Slc17a7 spots are under
+    it, excitatory cells are not."""
+    import numpy as np
+
+    from inhibitory_gmm.slc17a7 import relative_slc17a7_cut
+
+    rng = np.random.default_rng(0)
+    exc, inh, pvalb = rng.poisson(400, 5000), rng.poisson(10, 800), rng.poisson(100, 200)
+    rel = relative_slc17a7_cut(np.r_[exc, inh, pvalb])
+    assert 380 < rel["excitatory_median"] < 420 and rel["cut"] == 0.5 * rel["excitatory_median"]
+    assert (pvalb <= rel["cut"]).mean() > 0.99 and (exc <= rel["cut"]).mean() < 0.01

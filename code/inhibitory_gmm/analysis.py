@@ -24,6 +24,7 @@ import seaborn as sns
 import aind_hcr_qc.viz as viz
 from aind_hcr_qc.utils.utils import saveable_plot
 
+from .slc17a7 import SLC17A7_RULES, relative_slc17a7_cut
 from .spot_tables import plain_gene_table, sort_columns_by_round_channel
 
 DEFAULT_GENES = ["GFP", "Pvalb", "Sst", "Vip", "Npy", "Gad2"]
@@ -53,13 +54,19 @@ def plot_slc17a7_qc(inh_cells_pivot, xlim=600, ylim=600, figsize=(18, 5)):
 def run_inhibitory_cell_analysis(cxg_pivot: pd.DataFrame, output_dir: Path, mouse_id: str,
                                  table_type: str = "mixed_all_spots",
                                  genes: list[str] | None = None, slc17a7_max: int = 150,
-                                 k: int = 20, clip_max: int = 200):
+                                 k: int = 20, clip_max: int = 200, slc17a7_rule: str = "fixed",
+                                 slc17a7_fraction: float = 0.5, info: dict | None = None):
     """Select, QC, cluster and save inhibitory cells from an all-rounds cell x gene pivot.
 
     ``table_type`` is ``<spot type>_<subset>`` (e.g. ``mixed_all_spots``) and names the
     output folder ``inhibitory_cells_<table_type>`` and the file prefixes/suffixes.
+    Slc17a7 QC: gate-passing cells above the cut are removed; the cut is ``slc17a7_max``
+    (``slc17a7_rule="fixed"``) or ``slc17a7_fraction`` x the excitatory median
+    (``"relative"``, :func:`relative_slc17a7_cut`). ``info`` (optional) receives the cut used.
     Returns ``(inhibitory pivot, labels frame, thresholds)``.
     """
+    if slc17a7_rule not in SLC17A7_RULES:
+        raise ValueError(f"slc17a7_rule={slc17a7_rule!r} is not one of {SLC17A7_RULES}")
 
     spot_type, _, filter_tag = table_type.partition("_")
     suffix = f"_{filter_tag}" if filter_tag else ""
@@ -88,10 +95,23 @@ def run_inhibitory_cell_analysis(cxg_pivot: pd.DataFrame, output_dir: Path, mous
 
     if "Slc17a7" in inh_cells_plain.columns:
         plot_slc17a7_qc(inh_cells_plain, filename=f"{spot_type}_slc17a7_qc{suffix}", **save)
-        keep = inh_cells_plain.index[inh_cells_plain["Slc17a7"] <= slc17a7_max]
+        if slc17a7_rule == "relative":
+            rel = relative_slc17a7_cut(gene_cxg["Slc17a7"].to_numpy(), slc17a7_fraction)
+            cut = rel["cut"]
+            print(f"  Slc17a7 cut: {slc17a7_fraction:g} x excitatory median {rel['excitatory_median']:.0f} "
+                  f"= {cut:.1f} ({rel['n_excitatory']:,} cells above the mode foot {rel['mode_foot']:.1f})")
+        else:
+            rel, cut = None, slc17a7_max
+        keep = inh_cells_plain.index[inh_cells_plain["Slc17a7"] <= cut]
         n_before = len(inh_cells_pivot)
         inh_cells_pivot = inh_cells_pivot.loc[inh_cells_pivot.index.isin(keep)].copy()
-        print(f"  Slc17a7 > {slc17a7_max} cutoff removed {n_before - len(inh_cells_pivot):,} cells.")
+        print(f"  Slc17a7 > {cut:.1f} cutoff removed {n_before - len(inh_cells_pivot):,} cells.")
+        if info is not None:
+            info.update({"slc17a7_rule": slc17a7_rule, "slc17a7_cut": round(float(cut), 2),
+                         "n_gated": int(n_before), "n_removed_by_slc17a7": int(n_before - len(inh_cells_pivot))})
+            if rel is not None:
+                info.update({k: (round(v, 2) if isinstance(v, float) else v) for k, v in rel.items()
+                             if k != "cut"})
 
     inh_cells_pivot = sort_columns_by_round_channel(inh_cells_pivot)
     # gene_sort=None: columns are already in round/channel order and carry R<N>-<chan>- labels.
