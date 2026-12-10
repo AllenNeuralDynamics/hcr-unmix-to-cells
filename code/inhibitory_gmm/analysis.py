@@ -18,6 +18,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
 import seaborn as sns
 
@@ -95,19 +96,28 @@ def run_inhibitory_cell_analysis(cxg_pivot: pd.DataFrame, output_dir: Path, mous
 
     if "Slc17a7" in inh_cells_plain.columns:
         plot_slc17a7_qc(inh_cells_plain, filename=f"{spot_type}_slc17a7_qc{suffix}", **save)
-        if slc17a7_rule == "relative":
+        if slc17a7_rule == "ratio":
+            # GFP:Slc17a7 ratio (diagonal) gate: keep log2(Slc17a7 + 1) <= log2(GFP + 1). Large Pvalb / Sst cells carry
+            # tens to hundreds of neighbour Slc17a7 spots but sit far higher in GFP than excitatory cells.
+            gfp = inh_cells_plain["GFP"] if "GFP" in inh_cells_plain else 0
+            keep = inh_cells_plain.index[np.log2(inh_cells_plain["Slc17a7"] + 1) <= np.log2(gfp + 1)]
+            rel, cut = None, float("nan")
+            print("  Slc17a7 QC: GFP:Slc17a7 ratio gate, log2(Slc17a7+1) <= log2(GFP+1)")
+        elif slc17a7_rule == "relative":
             rel = relative_slc17a7_cut(gene_cxg["Slc17a7"].to_numpy(), slc17a7_fraction)
             cut = rel["cut"]
             print(f"  Slc17a7 cut: {slc17a7_fraction:g} x excitatory median {rel['excitatory_median']:.0f} "
                   f"= {cut:.1f} ({rel['n_excitatory']:,} cells above the mode foot {rel['mode_foot']:.1f})")
         else:
             rel, cut = None, slc17a7_max
-        keep = inh_cells_plain.index[inh_cells_plain["Slc17a7"] <= cut]
+        if slc17a7_rule != "ratio":
+            keep = inh_cells_plain.index[inh_cells_plain["Slc17a7"] <= cut]
         n_before = len(inh_cells_pivot)
         inh_cells_pivot = inh_cells_pivot.loc[inh_cells_pivot.index.isin(keep)].copy()
-        print(f"  Slc17a7 > {cut:.1f} cutoff removed {n_before - len(inh_cells_pivot):,} cells.")
+        print(f"  Slc17a7 QC ({slc17a7_rule}) removed {n_before - len(inh_cells_pivot):,} cells.")
         if info is not None:
-            info.update({"slc17a7_rule": slc17a7_rule, "slc17a7_cut": round(float(cut), 2),
+            info.update({"slc17a7_rule": slc17a7_rule,
+                         "slc17a7_cut": None if slc17a7_rule == "ratio" else round(float(cut), 2),
                          "n_gated": int(n_before), "n_removed_by_slc17a7": int(n_before - len(inh_cells_pivot))})
             if rel is not None:
                 info.update({k: (round(v, 2) if isinstance(v, float) else v) for k, v in rel.items()

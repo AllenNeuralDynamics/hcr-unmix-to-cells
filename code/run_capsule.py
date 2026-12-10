@@ -97,7 +97,7 @@ _SETTING_CHOICES = {
     "spots": SPOT_CHOICES,
     "gmm_spots": GMM_SPOT_CHOICES,
     "gmm_source": GMM_SOURCE_CHOICES,
-    "gmm_slc17a7_rule": ("fixed", "relative"),
+    "gmm_slc17a7_rule": ("fixed", "relative", "ratio"),
     "normalization": NORMALIZATION_CHOICES,
 }
 
