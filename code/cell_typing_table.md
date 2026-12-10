@@ -5,6 +5,14 @@ One row per segmented HCR cell of one mouse. Written to the results root by the
 (preset `p3_mixed_inhibitory_gmm_no_gfp`). Parameters below are that preset's; the values
 used in a run are in `inhibitory_gmm/inputs.json`.
 
+**Preset `spot_unmixing`** follows the same procedure with these differences: step 1 uses the
+per-spot NNLS **unmixed** counts of an hcr-spot-unmixing asset (Slc17a7 recounted from its
+per-spot table with the same ≥ 200 floor), so file names read `unmixed_*_spot-unmixing`
+instead of `mixed_*_all_spots` (e.g.
+`inhibitory_gmm/all_cells_unmixed_spot-unmixing/unmixed_all_cells_spot-unmixing.csv`); GFP is
+also a gate gene (step 2); subtype k is chosen per subclass by silhouette (step 7); and the
+MapMyCells (`mapmycells_*`) and Tasic (`leiden_*`) columns are added.
+
 ## Procedure
 
 1. **Cell × gene counts.** Mixed (pre-unmixing) spots from every round, no per-spot QC gate
@@ -58,7 +66,8 @@ Per-subtype summaries, the silhouette-vs-k scan and heatmaps are in `inhibitory_
 
 ## Caveats
 
-- Counts are **mixed** (not spectrally unmixed) spots, so some channel crosstalk remains.
+- Counts are **mixed** (not spectrally unmixed) spots, so some channel crosstalk remains
+  (except with preset `spot_unmixing`, whose counts are per-spot NNLS unmixed).
 - `subtype_silhouette` measures separation from the *other subtypes of the same subclass*
   only; it says nothing about the subclass call itself. The k values are fixed, not chosen
   by silhouette; `inhibitory_gmm/subtypes/silhouette_by_subclass.csv` shows how well each k

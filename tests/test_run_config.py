@@ -72,3 +72,49 @@ def test_cell_typing_table_covers_all_cells_when_classes_ran(tmp_path):
     assert list(table.columns)[-2:] == ["GFP", "Slc17a7"]
     assert table["gmm_inhibitory_positive"].tolist() == [True, False, False]
     assert (tmp_path / "cell_typing_table.md").exists()
+
+
+def test_spot_unmixing_mode_runs_the_gmm_first_on_its_source():
+    settings = run_capsule.resolve_settings({}, "spot_unmixing")
+    assert run_capsule.select_strategies(settings) == (True, True, True)
+    settings = run_capsule.resolve_settings(
+        {"spots": "spot_unmixing", "run_tasic_superclusters": True, "gmm_source": "pairwise"}, None)
+    assert run_capsule.select_strategies(settings) == (False, True, True)
+    assert settings["gmm_source"] == "spot_unmixing"
+    settings = run_capsule.resolve_settings({"spots": "filtered"}, None)
+    assert run_capsule.select_strategies(settings) == (True, False, False)
+
+
+def test_mapmycells_reads_the_gmm_tables_in_spot_unmixing_mode(tmp_path):
+    for which in ("inhibitory", "all_cells"):
+        path = run_capsule.gmm_spot_unmixing_csv(tmp_path, which)
+        path.parent.mkdir(parents=True)
+        pd.DataFrame({"R1-488-GFP": [1]}, index=pd.Index([10], name="cell_id")).to_csv(path)
+    _, inhibitory, all_cells = run_capsule.mapmycells_input_csvs(
+        "790322", "spot_unmixing", tmp_path, data_root=tmp_path / "data")
+    assert inhibitory == (tmp_path / "inhibitory_gmm" / "inhibitory_cells_unmixed_spot-unmixing"
+                          / "unmixed_inhibitory_cells_spot-unmixing.csv")
+    assert all_cells == (tmp_path / "inhibitory_gmm" / "all_cells_unmixed_spot-unmixing"
+                         / "unmixed_all_cells_spot-unmixing.csv")
+    # taxonomy_mapper takes the cell id from the first column whose name contains "cell_".
+    assert pd.read_csv(all_cells).columns[0] == "cell_id"
+
+
+def test_cell_typing_table_finds_spot_unmixing_gmm_labels(tmp_path):
+    folder = tmp_path / "inhibitory_gmm" / "inhibitory_cells_unmixed_spot-unmixing"
+    folder.mkdir(parents=True)
+    (tmp_path / "inhibitory_gmm" / "inputs.json").write_text(json.dumps(
+        {"table_type": "unmixed_spot-unmixing", "parameters": {"k": 20}}))
+    pd.DataFrame({"cell_id": [5], "cluster": [3]}).to_csv(
+        folder / "unmixed_cluster_labels_spot-unmixing.csv", index=False)
+    table = pd.read_csv(build_cell_typing_table(tmp_path, "790322", gmm_spots="all_spots"))
+    assert table.set_index("cell_id")["kmean_cluster_20"].to_dict() == {5: 3}
+
+
+def test_asset_name_passes_the_spot_unmixing_project_prefix_on():
+    aind_metadata = pytest.importorskip("aind_metadata")
+    from datetime import datetime, timezone
+
+    when = datetime(2026, 12, 10, 7, 0, 0, tzinfo=timezone.utc)
+    assert aind_metadata.asset_name(["visual-learning_spot-unmixing_2026-12-10_06-00-00"], when) \
+        == "visual-learning_cell-typing_2026-12-10_07-00-00"

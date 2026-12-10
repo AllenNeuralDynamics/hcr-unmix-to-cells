@@ -1,7 +1,11 @@
-"""Find a mouse's per-round mixed spot tables under /data and build the all-rounds cell x gene.
+"""Find a mouse's per-round spot tables under /data and build the all-rounds cell x gene.
 
-Three input layouts are accepted, tried in this order when ``source="auto"``:
+Four input layouts are accepted, tried in this order when ``source="auto"``:
 
+``spot_unmixing`` an hcr-spot-unmixing asset (per-spot NNLS). Its wide
+                  ``cell_by_gene/cell_by_gene.parquet`` already holds the unmixed counts for
+                  every round; only the Slc17a7 intensity floor is re-applied, from
+                  ``spots/unmixed_spots_R<N>.parquet``. These counts are unmixed, not mixed.
 ``pairwise``      a pairwise-unmixing asset. Each ``<mouse>_R<N>/`` folder already holds the
                   mixed cell-by-gene tables that capsule built (``mixed_filtered_*`` and
                   ``mixed_all_spots_*``), so they are read as-is.
@@ -23,7 +27,7 @@ from pathlib import Path
 
 import pandas as pd
 
-SOURCES = ("auto", "pairwise", "spot_parquet", "processed")
+SOURCES = ("auto", "spot_unmixing", "pairwise", "spot_parquet", "processed")
 SPOT_SUBSETS = ("filtered", "all_spots")
 
 # Copied from hcr-pairwise-spot-unmixing so spot-level sources match its mixed tables.
@@ -42,6 +46,7 @@ GENE_DICT_OVERRIDES = {
     **{m: P3_PANEL for m in ("843000", "842971", "853137")},
 }
 MOUSE_ID_ALIASES = {"767018": ["767108"]}
+SPOT_UNMIXING_WIDE = Path("cell_by_gene") / "cell_by_gene.parquet"
 
 _ROUND_DIR = re.compile(r"_R(\d+)$")
 _LABEL = re.compile(r"^R(\d+)-(\w+?)-(.+)$")
@@ -50,7 +55,7 @@ _LABEL = re.compile(r"^R(\d+)-(\w+?)-(.+)$")
 @dataclass
 class RoundInput:
     round: int
-    kind: str  # "table" (pre-built long cell-by-gene) or "spots"
+    kind: str  # "table" (pre-built long cell-by-gene), "spots" or "wide" (spot-unmixing)
     path: Path
     source_asset: str
     genes: dict[str, str] = field(default_factory=dict)  # channel -> gene, spot sources only
@@ -73,6 +78,34 @@ def _gene_map(mouse_id: str, round_key: str, genes: dict[str, str]) -> dict[str,
     genes = {str(c): g for c, g in genes.items()}
     genes.update(GENE_DICT_OVERRIDES.get(mouse_id, {}).get(round_key, {}))
     return genes
+
+
+def _subject_matches(asset: Path, mouse_id: str) -> bool:
+    """True unless the asset's subject.json / data_description.json names another mouse."""
+    record = next((p for p in (asset / "subject.json", asset / "data_description.json")
+                   if p.exists()), None)
+    return record is None or str(_read_json(record).get("subject_id")) in _mouse_ids(mouse_id)
+
+
+def find_spot_unmixing_rounds(data_root: Path, mouse_id: str) -> list[RoundInput]:
+    """Rounds in the mouse's hcr-spot-unmixing asset (all read from its one wide table)."""
+    import polars as pl
+
+    assets = [p for p in sorted(data_root.iterdir())
+              if p.is_dir() and (p / SPOT_UNMIXING_WIDE).exists() and _subject_matches(p, mouse_id)]
+    if not assets:
+        return []
+    if len(assets) > 1:
+        print(f"  WARNING: {len(assets)} spot-unmixing assets for {mouse_id}; using {assets[-1].name}")
+    asset = assets[-1]
+    wide = asset / SPOT_UNMIXING_WIDE
+    by_round: dict[int, dict[str, str]] = {}
+    for column in pl.read_parquet_schema(wide):
+        match = _LABEL.match(column)
+        if match:
+            by_round.setdefault(int(match.group(1)), {})[match.group(2)] = match.group(3)
+    return [RoundInput(n, "wide", wide, asset.name, _gene_map(mouse_id, f"R{n}", genes))
+            for n, genes in sorted(by_round.items())]
 
 
 def find_pairwise_rounds(data_root: Path, mouse_id: str, spots: str) -> list[RoundInput]:
@@ -100,9 +133,7 @@ def find_spot_parquet_rounds(data_root: Path, mouse_id: str) -> list[RoundInput]
         if not metas:
             continue
         # The asset name does not carry the mouse; subject.json (or data_description) does.
-        record = next((p for p in (asset / "subject.json", asset / "data_description.json")
-                       if p.exists()), None)
-        if record and str(_read_json(record).get("subject_id")) not in _mouse_ids(mouse_id):
+        if not _subject_matches(asset, mouse_id):
             continue
         for meta_path in metas:
             meta = _read_json(meta_path)
@@ -146,6 +177,7 @@ def discover_rounds(data_root: Path, mouse_id: str, spots: str = "all_spots",
     """Return the source kind used and its rounds, trying each layout in order for ``auto``."""
 
     finders = {
+        "spot_unmixing": lambda: find_spot_unmixing_rounds(data_root, mouse_id),
         "pairwise": lambda: find_pairwise_rounds(data_root, mouse_id, spots),
         "spot_parquet": lambda: find_spot_parquet_rounds(data_root, mouse_id),
         "processed": lambda: find_processed_rounds(data_root, mouse_id),
@@ -155,7 +187,7 @@ def discover_rounds(data_root: Path, mouse_id: str, spots: str = "all_spots",
         if rounds:
             return kind, rounds
     raise FileNotFoundError(
-        f"No mixed spot tables for mouse {mouse_id!r} (source={source!r}, spots={spots!r}) "
+        f"No spot tables for mouse {mouse_id!r} (source={source!r}, spots={spots!r}) "
         f"under {data_root}"
     )
 
@@ -232,9 +264,79 @@ def spots_to_cell_by_gene(spots_df: pd.DataFrame, round_key: str, genes: dict[st
     return counts
 
 
+def _recount_floored_gene(spots_path: Path, chan: str, floor: float) -> pd.Series:
+    """Per-cell count of one channel's spots at or above *floor* (detected-channel intensity)."""
+    import polars as pl
+
+    if not spots_path.exists():
+        raise FileNotFoundError(f"Spot table needed for the intensity floor is missing: {spots_path}")
+    schema = pl.read_parquet_schema(spots_path)
+    query = pl.scan_parquet(spots_path).filter(
+        (pl.col("cell_id") > 0) & (pl.col("chan").cast(pl.Utf8) == chan)
+        & (pl.col("intensity") >= floor)
+    )
+    if "valid_spot_bright" in schema:  # the main unmixed flag; all True in passthrough rounds
+        query = query.filter(pl.col("valid_spot_bright"))
+    counts = query.group_by("cell_id").agg(pl.len().alias("n")).collect()
+    return pd.Series(counts["n"].to_numpy(), index=counts["cell_id"].to_numpy(), name="n")
+
+
+def build_spot_unmixing_cell_by_gene(rounds: list[RoundInput], mouse_id: str) -> pd.DataFrame:
+    """All-rounds pivot from an hcr-spot-unmixing asset's wide unmixed table.
+
+    Keeps the asset's main unmixed counts, applies the gene overrides / deletions, then
+    recounts every SPOT_FILTER_GENES gene (Slc17a7) from that round's per-spot table with the
+    same intensity floor as the mixed sources.
+    """
+    import polars as pl
+
+    wide_path = rounds[0].path
+    asset = wide_path.parent.parent
+    by_key = {r.key: r for r in rounds}
+    schema = pl.read_parquet_schema(wide_path)
+    id_column = "cell_id" if "cell_id" in schema else "__index_level_0__"
+    labels = [c for c in schema if (m := _LABEL.match(c)) and f"R{m.group(1)}" in by_key]
+    print(f"  [spot_unmixing] {wide_path} ({len(labels)} columns)")
+    frame = pl.read_parquet(wide_path, columns=[id_column, *labels])
+    table = pd.DataFrame({c: frame[c].to_numpy() for c in labels},
+                         index=pd.Index(frame[id_column].to_numpy(), name="cell_id"))
+    table = table.loc[table.index > 0]
+
+    renamed, dropped = {}, []
+    for column in labels:
+        round_num, chan, gene = _LABEL.match(column).groups()
+        key = f"R{round_num}"
+        gene = by_key[key].genes.get(chan, gene)
+        if GENE_DELETIONS.get(mouse_id, {}).get(key) == gene:
+            dropped.append(column)
+        renamed[column] = f"{key}-{chan}-{gene}"
+    table = table.drop(columns=dropped).rename(columns=renamed)
+
+    for column in list(table.columns):
+        round_num, chan, gene = _LABEL.match(column).groups()
+        floor = SPOT_FILTER_GENES.get(gene)
+        if floor is None:
+            continue
+        counts = _recount_floored_gene(asset / "spots" / f"unmixed_spots_R{round_num}.parquet",
+                                       chan, floor)
+        extra = counts.index.difference(table.index)
+        if len(extra):
+            print(f"  WARNING: {len(extra):,} cells with {gene} spots are not in the wide table")
+            table = table.reindex(table.index.union(counts.index), fill_value=0)
+        before = int(table[column].sum())
+        table[column] = counts.reindex(table.index, fill_value=0).to_numpy()
+        print(f"  {column}: spots with intensity >= {floor}: {int(table[column].sum()):,} "
+              f"of {before:,}")
+    table = sort_columns_by_round_channel(table.sort_index().astype(int))
+    table.index.name = "cell_id"
+    return table.rename(columns=lambda c: c.replace("Slac17a7", "Slc17a7"))
+
+
 def build_cell_by_gene(rounds: list[RoundInput], mouse_id: str, spots: str) -> pd.DataFrame:
     """All-rounds pivot: one row per cell, one ``R<N>-<channel>-<gene>`` column per gene."""
 
+    if rounds and all(r.kind == "wide" for r in rounds):
+        return build_spot_unmixing_cell_by_gene(rounds, mouse_id)
     pivots = []
     for r in rounds:
         print(f"  [{r.key}] {r.kind}: {r.path}")

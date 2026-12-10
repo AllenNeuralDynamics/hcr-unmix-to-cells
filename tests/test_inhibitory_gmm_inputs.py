@@ -120,3 +120,57 @@ def test_columns_sort_by_round_then_channel():
     assert list(sort_columns_by_round_channel(cxg).columns) == [
         "R1-488-GFP", "R1-561-Slc17a7", "R2-488-Calb2", "other"
     ]
+
+
+def write_spot_unmixing(root, subject, wide, r1_spots=None,
+                        name="visual-learning_spot-unmixing_2026-12-10_06-00-00"):
+    asset = root / name
+    (asset / "cell_by_gene").mkdir(parents=True)
+    (asset / "data_description.json").write_text(json.dumps({"subject_id": subject}))
+    wide.rename_axis("cell_id").astype("int32").to_parquet(asset / "cell_by_gene" / "cell_by_gene.parquet")
+    if r1_spots is not None:
+        (asset / "spots").mkdir()
+        frame = pd.DataFrame(r1_spots, columns=["cell_id", "chan", "gene", "intensity",
+                                                "valid_spot_bright"])
+        frame = frame.astype({"cell_id": "int32", "chan": "category", "gene": "category",
+                              "intensity": "float32"})
+        frame.to_parquet(asset / "spots" / "unmixed_spots_R1.parquet")
+    return asset
+
+
+def test_spot_unmixing_is_preferred_and_recounts_slc17a7_with_the_floor(tmp_path):
+    write_spot_unmixing(tmp_path, "790322", pd.DataFrame(
+        {"R1-488-GFP": [9, 0, 5], "R1-561-Slc17a7": [3, 2, 1], "R5-594-Sst": [4, 1, 0]},
+        index=[0, 10, 11]), r1_spots=[
+            (10, "561", "Slc17a7", 250.0, True), (10, "561", "Slc17a7", 150.0, True),
+            (10, "561", "Slc17a7", 900.0, True), (11, "561", "Slc17a7", 199.0, True),
+            (0, "561", "Slc17a7", 900.0, True),   # outside cells
+            (11, "488", "GFP", 900.0, True),      # other channel: counts unchanged
+        ])
+    write_spot_unmixing(tmp_path, "800995", pd.DataFrame({"R1-488-GFP": [1]}, index=[10]),
+                        name="visual-learning_spot-unmixing_2026-12-11_06-00-00")
+    round_dir = tmp_path / "790322_pairwise-unmixing_2026-07-22_00-00-01" / "790322_R1"
+    round_dir.mkdir(parents=True)
+    pd.DataFrame({"cell_id": [7], "gene": ["GFP"], "round_chan_gene": ["R1-488-GFP"],
+                  "spot_count": [3]}).to_csv(round_dir / "mixed_all_spots_cell_by_gene.csv", index=False)
+
+    kind, rounds = discover_rounds(tmp_path, "790322")
+    assert kind == "spot_unmixing"
+    assert [(r.key, r.kind, r.genes) for r in rounds] == [
+        ("R1", "wide", {"488": "GFP", "561": "Slc17a7"}), ("R5", "wide", {"594": "Sst"})]
+    assert {r.source_asset for r in rounds} == {"visual-learning_spot-unmixing_2026-12-10_06-00-00"}
+
+    table = build_cell_by_gene(rounds, "790322", "filtered")
+    assert table.index.name == "cell_id"
+    assert table.to_dict(orient="index") == {
+        10: {"R1-488-GFP": 0, "R1-561-Slc17a7": 2, "R5-594-Sst": 1},
+        11: {"R1-488-GFP": 5, "R1-561-Slc17a7": 0, "R5-594-Sst": 0},
+    }
+    assert discover_rounds(tmp_path, "790322", source="pairwise")[0] == "pairwise"
+
+
+def test_spot_unmixing_needs_the_spot_table_for_the_slc17a7_floor(tmp_path):
+    write_spot_unmixing(tmp_path, "790322", pd.DataFrame({"R1-561-Slc17a7": [3]}, index=[10]))
+    _, rounds = discover_rounds(tmp_path, "790322", source="spot_unmixing")
+    with pytest.raises(FileNotFoundError, match="unmixed_spots_R1"):
+        build_cell_by_gene(rounds, "790322", "all_spots")

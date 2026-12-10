@@ -19,7 +19,8 @@
 				"mapmycells",
 				"tasic_superclusters",
 				"p3_mixed_inhibitory_gmm",
-				"p3_mixed_inhibitory_gmm_no_gfp"
+				"p3_mixed_inhibitory_gmm_no_gfp",
+				"spot_unmixing"
 			]
 		},
 		{
@@ -79,6 +80,7 @@
 			"value_type": "string",
 			"extra_data": [
 				"auto",
+				"spot_unmixing",
 				"pairwise",
 				"spot_parquet",
 				"processed"

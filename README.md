@@ -6,9 +6,11 @@ Assigns cell types to HCR data using **interchangeable strategies**, one mouse a
 |---|---|---|---|
 | **MapMyCells** taxonomy mapping (ABC Atlas) | `--run-mapmycells` (default) | `results/mapmycells/` | [code/mapmycells/](code/mapmycells/) |
 | **Tasic supercluster** matching (Tasic 2018 Smart-seq) | `--run-tasic-superclusters` | `results/tasic_superclusters/` | [code/tasic_superclusters/](code/tasic_superclusters/) |
-| **Inhibitory GMM** on the mixed spot table (per-gene GMM gating, Slc17a7 QC, k-means clusters) | `--run-inhibitory-gmm` | `results/inhibitory_gmm/` | [code/inhibitory_gmm/](code/inhibitory_gmm/) |
+| **Inhibitory GMM** on the all-rounds spot table (per-gene GMM gating, Slc17a7 QC, k-means clusters) | `--run-inhibitory-gmm` | `results/inhibitory_gmm/` | [code/inhibitory_gmm/](code/inhibitory_gmm/) |
 
 Pass no flag → MapMyCells only (original behavior). Pass several → run several.
+With `--spots spot_unmixing` the GMM runs first on an hcr-spot-unmixing asset, and MapMyCells /
+Tasic read its all-cells / inhibitory tables.
 
 ## Configurations
 
@@ -22,6 +24,7 @@ tweaked for one run (e.g. `--config p3_mixed_inhibitory_gmm --gmm-source process
 | `tasic_superclusters` | Tasic supercluster matching, `log_zscore` normalization |
 | `p3_mixed_inhibitory_gmm` | Inhibitory GMM on the mixed `all_spots` table (P3 data) |
 | `p3_mixed_inhibitory_gmm_no_gfp` | Same, without GFP in the gate — use when GFP is pan-neuronal (e.g. 839909) — plus subclasses and fixed-k subtypes |
+| `spot_unmixing` | All three on an hcr-spot-unmixing asset: GMM (GFP in the gate, subclasses, auto-k subtypes, classes), then MapMyCells and Tasic (`pflogpf`) on its tables |
 
 A preset is a JSON object of `run_capsule.py` options (`run_*`, `spots`, `normalization`,
 `hcr_apply_pf`, `gmm_*`, plus an optional `description`); unknown keys are rejected. The app
@@ -35,6 +38,7 @@ See [CHANGELOG.md](CHANGELOG.md) for full details.
 
 | Date | Summary |
 |---|---|
+| 2026-12-10 | Added the **hcr-spot-unmixing** input: GMM source `spot_unmixing` (preferred by `auto`), `--spots spot_unmixing` for MapMyCells / Tasic (fed by the GMM's tables) and the `spot_unmixing` preset. |
 | 2026-09-25 | Added the **inhibitory GMM** strategy (ported from `hcr-pairwise-spot-unmixing`) and `--config` presets in `code/configs/`. The GMM strategy reads processed round assets, a spot-parquet asset or a pairwise-unmixing asset. |
 | 2026-06-29 | Added the **Tasic supercluster matching** strategy (extracted from `hcr-integrated-qc-capsule`). `run_capsule.py` now selects strategies via `--run-mapmycells` / `--run-tasic-superclusters`; MapMyCells code moved to `code/mapmycells/`, new pipeline in `code/tasic_superclusters/`. |
 | 2026-05-28 | Added spot-mode input selection to `run_capsule.py` via `--spots {filtered\|all_spots}` (default: `filtered`), with backward-compatible legacy CSV fallbacks and spot-specific output folders |
@@ -75,12 +79,13 @@ The Tasic supercluster strategy needs the **Tasic 2018 Smart-seq VISp reference*
 `TASIC_SMARTSEQ_DIR` env var. See `SS_PATH` in
 [code/tasic_superclusters/run_tasic_superclusters.py](code/tasic_superclusters/run_tasic_superclusters.py).
 
-### Mixed spot tables (inhibitory GMM)
-The inhibitory GMM strategy needs no pairwise-unmixing asset. It builds the all-rounds mixed
+### Spot tables (inhibitory GMM)
+The inhibitory GMM strategy needs no pairwise-unmixing asset. It builds the all-rounds
 cell × gene table from whichever of these is mounted (`--gmm-source auto` tries them in order):
 
 | `--gmm-source` | Mount | Reads |
 |---|---|---|
+| `spot_unmixing` | an hcr-spot-unmixing asset, e.g. `visual-learning_spot-unmixing_*` (matched on `data_description.json` / `subject.json`) | `cell_by_gene/cell_by_gene.parquet` (unmixed counts) + `spots/unmixed_spots_R{N}.parquet` for the Slc17a7 floor |
 | `pairwise` | `HCR_{mouse}_pairwise-unmixing_*` | `{mouse}_R{N}/mixed_{spots}_cell_by_gene.csv` (already built) |
 | `spot_parquet` | an hcr-cache-spot-table asset (matched on `subject.json`) | `spots_R{N}.parquet` + `meta_R{N}.json` |
 | `processed` | one `HCR_{mouse}_..._processed_...` asset per round | `processing_manifest.json` + `image_spot_spectral_unmixing/mixed_spots_R{N}.pkl` |
@@ -89,6 +94,18 @@ Spot-level sources use the pairwise capsule's rules: per-mouse gene deletions an
 overrides, and the Slc17a7 ≥ 200 intensity floor. `--gmm-spots filtered` also gates on the
 pairwise `valid_spot` QC, so it needs the pairwise asset; processed and spot-parquet sources
 support `all_spots` only.
+
+The `spot_unmixing` source keeps the asset's main unmixed counts (`n_unmixed`) and only
+recounts Slc17a7 from the per-spot table (spots in cells with `intensity` ≥ 200). Its counts are
+unmixed, so `--gmm-spots` does not apply and its outputs are named `unmixed_*_spot-unmixing`
+(e.g. `inhibitory_cells_unmixed_spot-unmixing/unmixed_inhibitory_cells_spot-unmixing.csv`).
+
+### spot_unmixing mode (MapMyCells and Tasic)
+`--spots spot_unmixing` (preset `spot_unmixing`) mounts only the hcr-spot-unmixing asset. The
+GMM is switched on with `--gmm-source spot_unmixing` and runs first; MapMyCells then maps its
+`unmixed_inhibitory_cells_spot-unmixing.csv` and `unmixed_all_cells_spot-unmixing.csv`, and Tasic
+matches the inhibitory table. The derived asset passes the source's project prefix on:
+`visual-learning_spot-unmixing_<ts>` → `visual-learning_cell-typing_<ts>`.
 
 ---
 
@@ -114,10 +131,14 @@ python run_capsule.py --mouse-id 767018 --run-mapmycells true --run-tasic-superc
 
 # P3: inhibitory GMM on the mixed spot table from processed round assets
 python run_capsule.py --mouse-id 839909 --config p3_mixed_inhibitory_gmm
+
+# all three strategies on an hcr-spot-unmixing asset (pan-inhibitory GFP mice)
+python run_capsule.py --mouse-id 790322 --config spot_unmixing
 ```
 
 **Inhibitory GMM** writes under `/root/capsule/results/inhibitory_gmm/`. The folder and file
-names match the pairwise capsule's `inhibitory_cells_mixed_*` output:
+names match the pairwise capsule's `inhibitory_cells_mixed_*` output (for the `spot_unmixing`
+source, read `unmixed_..._spot-unmixing` for `mixed_..._{spots}`):
 
 ```
 inhibitory_gmm/

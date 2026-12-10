@@ -1,13 +1,13 @@
 """Standard AIND metadata for the cell-typing derived asset (aind-data-schema 2.x).
 
-Sources are the data assets the run actually read (the spot-parquet asset, a pairwise-unmixing
-asset, or the processed rounds). The inheritance rules
+Sources are the data assets the run actually read (the spot-unmixing asset, the spot-parquet
+asset, a pairwise-unmixing asset, or the processed rounds). The inheritance rules
 (https://aind-data-schema.readthedocs.io/en/stable/inheritance.html) give two cases:
 
 * one source whose name is ``<raw>_<process>_<ts>`` (e.g. a processed round): the asset is
   ``<raw>_cell-typing_<ts>`` and processing accumulates — ``Metadata.from_metadata``.
-* several sources, or one source that already merges several acquisitions (the spot-parquet
-  and pairwise-unmixing assets have no single raw input): the ANALYZED name
+* several sources, or one source that already merges several acquisitions (the spot-unmixing,
+  spot-parquet and pairwise-unmixing assets have no single raw input): the ANALYZED name
   ``cell-types-and-learning_cell-typing_<ts>``, subject kept (one mouse), instrument and
   acquisition dropped, processing started fresh.
 
@@ -51,14 +51,16 @@ def _raw_input(name: str) -> str | None:
 def asset_name(source_names: list[str], creation_time: datetime) -> str:
     """The derived asset name the rules give for these sources (the launcher uses it too).
 
-    A multi-acquisition (ANALYZED) source such as ``openscope_spot-parquet_<ts>`` passes its
-    project prefix on, so a mouse's assets share one prefix; otherwise ASSET_NAME_PREFIX.
+    A multi-acquisition (ANALYZED) source such as ``openscope_spot-parquet_<ts>`` or
+    ``visual-learning_spot-unmixing_<ts>`` passes its project prefix on, so a mouse's assets
+    share one prefix; otherwise ASSET_NAME_PREFIX.
     """
     stamp = datetime_to_name_string(creation_time)
     if len(source_names) == 1 and (raw := _raw_input(source_names[0])):
         return f"{raw}_{PROCESS_NAME}_{stamp}"
     prefix = next((m.group(1) for n in source_names
-                   if (m := re.match(r"^([a-z0-9-]+)_spot-parquet_\d{4}-\d{2}-\d{2}_", n))),
+                   if (m := re.match(r"^([a-z0-9-]+)_spot-(?:parquet|unmixing)_\d{4}-\d{2}-\d{2}_",
+                                     n))),
                   ASSET_NAME_PREFIX)
     return f"{prefix}_{PROCESS_NAME}_{stamp}"
 

@@ -86,6 +86,15 @@ MINOR_SUBCLASSES = {"Serpinf1", "CR", "Meis2"}
 # =============================================================================
 
 
+def _inhibitory_csv_to_anndata(csv: Path) -> ad.AnnData:
+    """Read an ``R<N>-<chan>-<gene>`` inhibitory CSV (index cell_id) as gene-name AnnData."""
+    from aind_hcr_data_loader.pairwise_dataset import _cxg_dataframe_to_anndata
+
+    df = pd.read_csv(csv, index_col=0)
+    df.index.name = "cell_id"
+    return _cxg_dataframe_to_anndata(df)
+
+
 def _load_nnls_inhibitory_anndata(mouse_id: str, data_dir: Path = DATA_DIR) -> ad.AnnData:
     """Load the NNLS inhibitory cell-by-gene table (AnnData, gene-name columns).
 
@@ -93,8 +102,6 @@ def _load_nnls_inhibitory_anndata(mouse_id: str, data_dir: Path = DATA_DIR) -> a
     ``HCR_<mouse>_nnls-unmixing_*`` asset (the NNLS-only run's own derived asset),
     reusing the same round-chan-gene → gene AnnData conversion as the pairwise loader.
     """
-    from aind_hcr_data_loader.pairwise_dataset import _cxg_dataframe_to_anndata
-
     matches = sorted(Path(data_dir).glob(f"HCR_{mouse_id}_nnls-unmixing*"))
     if not matches:
         raise FileNotFoundError(
@@ -104,9 +111,22 @@ def _load_nnls_inhibitory_anndata(mouse_id: str, data_dir: Path = DATA_DIR) -> a
     csv = matches[-1] / "inhibitory_cells_nnls" / "nnls_inhibitory_cells.csv"
     if not csv.exists():
         raise FileNotFoundError(f"NNLS inhibitory cells CSV not found: {csv}")
-    df = pd.read_csv(csv, index_col=0)
-    df.index.name = "cell_id"
-    return _cxg_dataframe_to_anndata(df)
+    return _inhibitory_csv_to_anndata(csv)
+
+
+def _load_spot_unmixing_inhibitory_anndata(inhibitory_csv: Path | None) -> ad.AnnData:
+    """Load the inhibitory GMM's cells from an hcr-spot-unmixing asset (AnnData, gene names).
+
+    The capsule runs the GMM first and passes its
+    ``inhibitory_cells_unmixed_spot-unmixing/unmixed_inhibitory_cells_spot-unmixing.csv``
+    (GFP-based GMM gate + Slc17a7 QC on the per-spot NNLS unmixed counts).
+    """
+    if inhibitory_csv is None or not Path(inhibitory_csv).exists():
+        raise FileNotFoundError(
+            f"spots='spot_unmixing' needs the inhibitory GMM's spot-unmixing table "
+            f"(run the GMM first); not found: {inhibitory_csv}"
+        )
+    return _inhibitory_csv_to_anndata(Path(inhibitory_csv))
 
 
 def load_hcr_multi_mouse(
@@ -114,6 +134,7 @@ def load_hcr_multi_mouse(
     data_dir: Path = DATA_DIR,
     all_spots: bool = False,
     spots: str | None = None,
+    inhibitory_csv: Path | None = None,
 ) -> ad.AnnData:
     """
     Load HCR inhibitory cell-by-gene data for multiple mice and concatenate.
@@ -122,17 +143,22 @@ def load_hcr_multi_mouse(
     Returns raw spot counts (not normalized).
 
     spots : which cell-by-gene table to load — "filtered" (default), "all_spots"
-        (unfiltered), or "nnls" (the per-spot NNLS optical-ghost table, from the
-        HCR_<mouse>_nnls-unmixing_* asset). If None, derived from ``all_spots`` for
-        backwards compatibility.
+        (unfiltered), "nnls" (the per-spot NNLS optical-ghost table, from the
+        HCR_<mouse>_nnls-unmixing_* asset), or "spot_unmixing" (the inhibitory GMM's
+        table at *inhibitory_csv*; one mouse only). If None, derived from ``all_spots``
+        for backwards compatibility.
     """
     if spots is None:
         spots = "all_spots" if all_spots else "filtered"
+    if spots == "spot_unmixing" and len(mouse_ids) != 1:
+        raise ValueError("spots='spot_unmixing' reads one mouse's GMM table; pass one mouse id.")
     adatas = []
     for mouse_id in mouse_ids:
         print(f"  Loading HCR mouse {mouse_id} (spots={spots})...")
         if spots == "nnls":
             adata = _load_nnls_inhibitory_anndata(mouse_id, data_dir)
+        elif spots == "spot_unmixing":
+            adata = _load_spot_unmixing_inhibitory_anndata(inhibitory_csv)
         else:
             # pairwise_only=True: this pipeline reads only the pairwise-unmixing
             # asset (via load_inhibitory_cells), so skip building the full
@@ -483,6 +509,7 @@ def run_stage1(
     hcr_apply_pf: bool = True,
     all_spots: bool = False,
     spots: str | None = None,
+    inhibitory_csv: Path | None = None,
 ) -> tuple[ad.AnnData, ad.AnnData, ad.AnnData, ad.AnnData]:
     """
     Execute full Stage 1 pipeline.
@@ -513,7 +540,8 @@ def run_stage1(
 
     # 1.2 Load HCR multi-mouse
     print("\n[1.2] Loading HCR data for multiple mice...")
-    hcr_raw = load_hcr_multi_mouse(mouse_ids, all_spots=all_spots, spots=spots)
+    hcr_raw = load_hcr_multi_mouse(mouse_ids, all_spots=all_spots, spots=spots,
+                                   inhibitory_csv=inhibitory_csv)
 
     # 1.1 Load Tasic — use HCR gene names to subset
     hcr_genes = [g for g in hcr_raw.var_names if g not in EXCLUDE_GENES]
@@ -4738,6 +4766,7 @@ def main(
     hcr_apply_pf: bool = True,
     all_spots: bool = False,
     spots: str | None = None,
+    inhibitory_csv: Path | str | None = None,
 ) -> None:
     # Resolve per-run output location and query mice. The capsule orchestrator
     # passes a single mouse id + a results/tasic_superclusters/<name> dir; when
@@ -4782,6 +4811,7 @@ def main(
         "hcr_apply_pf": hcr_apply_pf,
         "all_spots": all_spots,
         "spots": spots if spots is not None else ("all_spots" if all_spots else "filtered"),
+        "inhibitory_csv": str(inhibitory_csv) if inhibitory_csv else None,
     }
     run_params_path = OUT_ROOT / "run_params.json"
     with open(run_params_path, "w") as _f:
@@ -4828,6 +4858,7 @@ def main(
             hcr_apply_pf=hcr_apply_pf,
             all_spots=all_spots,
             spots=spots,
+            inhibitory_csv=Path(inhibitory_csv) if inhibitory_csv else None,
         )
 
         # Stage 1 summary plots
