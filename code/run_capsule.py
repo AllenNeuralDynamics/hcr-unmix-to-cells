@@ -82,6 +82,8 @@ DEFAULT_SETTINGS = {
     "gmm_source": "auto",
     "gmm_genes": None,
     "gmm_slc17a7_max": 150,
+    "gmm_slc17a7_rule": "fixed",
+    "gmm_slc17a7_fraction": 0.5,
     "gmm_k": 20,
     "gmm_clip_max": 200,
     "gmm_subtypes": False,
@@ -95,6 +97,7 @@ _SETTING_CHOICES = {
     "spots": SPOT_CHOICES,
     "gmm_spots": GMM_SPOT_CHOICES,
     "gmm_source": GMM_SOURCE_CHOICES,
+    "gmm_slc17a7_rule": ("fixed", "relative"),
     "normalization": NORMALIZATION_CHOICES,
 }
 
@@ -613,6 +616,8 @@ if __name__ == "__main__":
             source=settings["gmm_source"],
             genes=settings["gmm_genes"],
             slc17a7_max=settings["gmm_slc17a7_max"],
+            slc17a7_rule=settings["gmm_slc17a7_rule"],
+            slc17a7_fraction=settings["gmm_slc17a7_fraction"],
             k=settings["gmm_k"],
             clip_max=settings["gmm_clip_max"],
             subtypes=dict(

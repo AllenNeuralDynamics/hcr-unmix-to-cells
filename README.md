@@ -38,6 +38,7 @@ See [CHANGELOG.md](CHANGELOG.md) for full details.
 
 | Date | Summary |
 |---|---|
+| 2026-12-10 | GMM `spot_unmixing` source uses the asset's brightness-floored R1 counts (hcr-spot-unmixing ≥ 0.2.6), and the `spot_unmixing` preset's Slc17a7 QC cut is ½ the excitatory median (`gmm_slc17a7_rule`). |
 | 2026-12-10 | Added the **hcr-spot-unmixing** input: GMM source `spot_unmixing` (preferred by `auto`), `--spots spot_unmixing` for MapMyCells / Tasic (fed by the GMM's tables) and the `spot_unmixing` preset. |
 | 2026-09-25 | Added the **inhibitory GMM** strategy (ported from `hcr-pairwise-spot-unmixing`) and `--config` presets in `code/configs/`. The GMM strategy reads processed round assets, a spot-parquet asset or a pairwise-unmixing asset. |
 | 2026-06-29 | Added the **Tasic supercluster matching** strategy (extracted from `hcr-integrated-qc-capsule`). `run_capsule.py` now selects strategies via `--run-mapmycells` / `--run-tasic-superclusters`; MapMyCells code moved to `code/mapmycells/`, new pipeline in `code/tasic_superclusters/`. |
@@ -95,8 +96,10 @@ overrides, and the Slc17a7 ≥ 200 intensity floor. `--gmm-spots filtered` also 
 pairwise `valid_spot` QC, so it needs the pairwise asset; processed and spot-parquet sources
 support `all_spots` only.
 
-The `spot_unmixing` source keeps the asset's main unmixed counts (`n_unmixed`) and only
-recounts Slc17a7 from the per-spot table (spots in cells with `intensity` ≥ 200). Its counts are
+The `spot_unmixing` source keeps the asset's main unmixed counts (`n_unmixed`). From
+hcr-spot-unmixing 0.2.6 (read from the asset's `metrics.json`) these include R1, brightness-floored
+by the capsule; for older assets R1 Slc17a7 is recounted from the per-spot table (spots in cells
+with `intensity` ≥ 200). Its counts are
 unmixed, so `--gmm-spots` does not apply and its outputs are named `unmixed_*_spot-unmixing`
 (e.g. `inhibitory_cells_unmixed_spot-unmixing/unmixed_inhibitory_cells_spot-unmixing.csv`).
 
@@ -155,7 +158,11 @@ inhibitory_gmm/
 Unlike the pairwise capsule's file, `mixed_cluster_labels_*.csv` has a `cell_id` column. The
 pairwise file is indexed by heatmap row and only lines up with `*_sorted_cell_ids*.csv`.
 GMM genes, the Slc17a7 cutoff, `k` and the heatmap clip are preset keys (`gmm_genes`,
-`gmm_slc17a7_max`, `gmm_k`, `gmm_clip_max`).
+`gmm_slc17a7_max`, `gmm_k`, `gmm_clip_max`). `gmm_slc17a7_rule: "relative"` (preset
+`spot_unmixing`) replaces the fixed `gmm_slc17a7_max` with `gmm_slc17a7_fraction` (0.5) × the
+median Slc17a7 of excitatory cells (cells above the excitatory mode's foot); large Pvalb / Sst
+cells carry tens of neighbouring Slc17a7 spots, which a fixed 150 cut removed. The cut used is
+in `inputs.json` (`slc17a7_qc`).
 
 **Subclasses and subtypes** (`gmm_subtypes: true`, on in `p3_mixed_inhibitory_gmm_no_gfp`) run on
 the GMM-selected inhibitory cells and write `inhibitory_gmm/subtypes/`:

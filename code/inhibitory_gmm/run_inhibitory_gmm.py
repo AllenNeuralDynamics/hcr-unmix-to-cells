@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .spot_tables import build_cell_by_gene, discover_rounds
+from .spot_tables import build_cell_by_gene, discover_rounds, spot_unmixing_floors_r1
 
 
 def main(mouse_id: str, data_root: Path, output_dir: Path, spots: str = "all_spots",
          source: str = "auto", genes: list[str] | None = None, slc17a7_max: int = 150,
+         slc17a7_rule: str = "fixed", slc17a7_fraction: float = 0.5,
          k: int = 20, clip_max: int = 200, subtypes: dict | None = None,
          classes: bool = False) -> Path:
     """Build the all-rounds cell x gene table, then run the GMM analysis on it.
@@ -47,9 +48,11 @@ def main(mouse_id: str, data_root: Path, output_dir: Path, spots: str = "all_spo
     cxg.to_csv(all_cells_dir / f"{spot_type}_all_cells_{tag}.csv")
     print(f"  All-rounds {spot_type} table: {cxg.shape[0]:,} cells x {cxg.shape[1]} columns")
 
+    slc17a7_info: dict = {}
     inhibitory, labels, thresholds = run_inhibitory_cell_analysis(
         cxg, output_dir, mouse_id, table_type=table_type, genes=genes,
-        slc17a7_max=slc17a7_max, k=k, clip_max=clip_max,
+        slc17a7_max=slc17a7_max, k=k, clip_max=clip_max, slc17a7_rule=slc17a7_rule,
+        slc17a7_fraction=slc17a7_fraction, info=slc17a7_info,
     )
     subtype_counts = None
     cell_types = None
@@ -83,7 +86,13 @@ def main(mouse_id: str, data_root: Path, output_dir: Path, spots: str = "all_spo
         "table_type": table_type,
         "rounds": [{"round": r.key, "kind": r.kind, "source_asset": r.source_asset,
                     "path": str(r.path), "genes": r.genes} for r in rounds],
-        "parameters": {"genes": genes, "slc17a7_max": slc17a7_max, "k": k,
+        "r1_counts": (("spot-unmixing main (brightness-floored)"
+                       if spot_unmixing_floors_r1(rounds[0].path.parent.parent)
+                       else "Slc17a7 recounted at intensity >= 200")
+                      if kind == "spot_unmixing" else None),
+        "slc17a7_qc": slc17a7_info,
+        "parameters": {"genes": genes, "slc17a7_max": slc17a7_max, "slc17a7_rule": slc17a7_rule,
+                       "slc17a7_fraction": slc17a7_fraction, "k": k,
                        "clip_max": clip_max, "subtypes": subtypes, "classes": classes},
         "n_cells": int(len(cxg)),
         "n_inhibitory": int(len(inhibitory)),

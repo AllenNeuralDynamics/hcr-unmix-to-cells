@@ -4,7 +4,8 @@ Four input layouts are accepted, tried in this order when ``source="auto"``:
 
 ``spot_unmixing`` an hcr-spot-unmixing asset (per-spot NNLS). Its wide
                   ``cell_by_gene/cell_by_gene.parquet`` already holds the unmixed counts for
-                  every round; only the Slc17a7 intensity floor is re-applied, from
+                  every round. From hcr-spot-unmixing 0.2.6 its R1 counts are brightness-floored
+                  and used as-is; for older assets the Slc17a7 intensity floor is re-applied from
                   ``spots/unmixed_spots_R<N>.parquet``. These counts are unmixed, not mixed.
 ``pairwise``      a pairwise-unmixing asset. Each ``<mouse>_R<N>/`` folder already holds the
                   mixed cell-by-gene tables that capsule built (``mixed_filtered_*`` and
@@ -47,6 +48,9 @@ GENE_DICT_OVERRIDES = {
 }
 MOUSE_ID_ALIASES = {"767018": ["767108"]}
 SPOT_UNMIXING_WIDE = Path("cell_by_gene") / "cell_by_gene.parquet"
+# hcr-spot-unmixing applies its brightness floor to the passthrough R1 (GFP / Slc17a7) main
+# counts from this version on, so those counts replace the intensity recount.
+SPOT_UNMIXING_FLOORED_R1 = (0, 2, 6)
 
 _ROUND_DIR = re.compile(r"_R(\d+)$")
 _LABEL = re.compile(r"^R(\d+)-(\w+?)-(.+)$")
@@ -281,17 +285,35 @@ def _recount_floored_gene(spots_path: Path, chan: str, floor: float) -> pd.Serie
     return pd.Series(counts["n"].to_numpy(), index=counts["cell_id"].to_numpy(), name="n")
 
 
+def spot_unmixing_floors_r1(asset: Path) -> bool:
+    """True when the asset's R1 main counts are brightness-floored (hcr-spot-unmixing >= 0.2.6,
+    run without ``--no-passthrough-floor``), read from its ``metrics.json``."""
+    path = asset / "metrics.json"
+    if not path.exists():
+        return False
+    metrics = _read_json(path)
+    try:
+        version = tuple(int(p) for p in str(metrics.get("code_version", "")).split(".")[:3])
+    except ValueError:
+        return False
+    if version < SPOT_UNMIXING_FLOORED_R1:
+        return False
+    return bool((metrics.get("rounds") or {}).get("R1", {}).get("floor_applied", True))
+
+
 def build_spot_unmixing_cell_by_gene(rounds: list[RoundInput], mouse_id: str) -> pd.DataFrame:
     """All-rounds pivot from an hcr-spot-unmixing asset's wide unmixed table.
 
-    Keeps the asset's main unmixed counts, applies the gene overrides / deletions, then
-    recounts every SPOT_FILTER_GENES gene (Slc17a7) from that round's per-spot table with the
-    same intensity floor as the mixed sources.
+    Keeps the asset's main unmixed counts and applies the gene overrides / deletions. For assets
+    before hcr-spot-unmixing 0.2.6, whose R1 counts are every detection, every SPOT_FILTER_GENES
+    gene (Slc17a7) is recounted from that round's per-spot table with the same intensity floor as
+    the mixed sources; from 0.2.6 the asset's brightness-floored main count is used as-is.
     """
     import polars as pl
 
     wide_path = rounds[0].path
     asset = wide_path.parent.parent
+    floored = spot_unmixing_floors_r1(asset)
     by_key = {r.key: r for r in rounds}
     schema = pl.read_parquet_schema(wide_path)
     id_column = "cell_id" if "cell_id" in schema else "__index_level_0__"
@@ -316,6 +338,10 @@ def build_spot_unmixing_cell_by_gene(rounds: list[RoundInput], mouse_id: str) ->
         round_num, chan, gene = _LABEL.match(column).groups()
         floor = SPOT_FILTER_GENES.get(gene)
         if floor is None:
+            continue
+        if floored:
+            print(f"  {column}: the asset's brightness-floored main count "
+                  f"({int(table[column].sum()):,} spots; no intensity recount)")
             continue
         counts = _recount_floored_gene(asset / "spots" / f"unmixed_spots_R{round_num}.parquet",
                                        chan, floor)
