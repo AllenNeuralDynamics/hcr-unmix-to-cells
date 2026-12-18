@@ -44,7 +44,7 @@ P3_PANEL = {
 }
 GENE_DICT_OVERRIDES = {
     "767022": {"R4": {"488": "Tac1", "514": "Crh", "561": "Calb1", "594": "Calb2", "638": "Npy"}},
-    **{m: P3_PANEL for m in ("843000", "842971", "853137")},
+    **{m: P3_PANEL for m in ("843000", "842971", "853137", "846289", "850399")},
 }
 MOUSE_ID_ALIASES = {"767018": ["767108"]}
 SPOT_UNMIXING_WIDE = Path("cell_by_gene") / "cell_by_gene.parquet"
